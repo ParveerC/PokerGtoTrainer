@@ -63,7 +63,7 @@ function startHand(prevStacks, buttonSeat, handNum, deckRef) {
     buttonSeat, handNum, roles, actionOrder, holeCards, board: [],
     stacks, contributed, folded, allIn,
     currentBet: bbPost, raiseCount: 0, pending,
-    stage: 'betting', log, winners: [], potFinal: 0,
+    stage: 'betting', log, winners: [], potFinal: 0, handCategories: {},
   };
 }
 
@@ -170,7 +170,8 @@ export default function NpcGame() {
       const stacks = [...prev.stacks];
       for (const w of winners) stacks[w] += share;
       const boardStr = board.map((c) => `${c.rank}${SUIT_SYMBOL[c.suit]}`).join(' ');
-      const showLines = activeSeats.map((s) => `${seatDisplayName(s, prev.roles)} shows ${labelForHole(prev.holeCards[s])}`);
+      const handCategories = Object.fromEntries(scored.map((sc) => [sc.seat, sc.score.category]));
+      const showLines = scored.map((sc) => `${seatDisplayName(sc.seat, prev.roles)} shows ${labelForHole(prev.holeCards[sc.seat])} — ${CATEGORY_LABEL[sc.score.category]}`);
       const winLabel = winners.map((w) => seatDisplayName(w, prev.roles)).join(' & ');
       const log = [
         ...prev.log,
@@ -178,7 +179,7 @@ export default function NpcGame() {
         ...showLines,
         `${winLabel} win${winners.length > 1 ? '' : 's'} ${pot.toFixed(1)}bb with ${CATEGORY_LABEL[best.category]}`,
       ];
-      return { ...prev, board, stacks, stage: 'over', winners, potFinal: pot, log };
+      return { ...prev, board, stacks, stage: 'over', winners, potFinal: pot, log, handCategories };
     });
   }, []);
 
@@ -300,14 +301,21 @@ export default function NpcGame() {
                           <Card card={game.holeCards[seat][1]} faceDown={!showCards} />
                         </div>
                       )}
-                      <span className="seat__avatar" aria-hidden="true">{isHero ? '★' : '●'}</span>
-                      <span className="seat__label">{seatName(seat)} &middot; {seatMeta.label}</span>
-                      <span className="seat__stack">{game.stacks[seat].toFixed(1)}bb</span>
-                      {game.stage === 'betting' && game.contributed[seat] > 0 && (
-                        <span className="seat__bet">bet {game.contributed[seat].toFixed(1)}bb</span>
+                      {game.handCategories[seat] !== undefined && (
+                        <span className="seat__handtype">{CATEGORY_LABEL[game.handCategories[seat]]}</span>
                       )}
-                      {isFolded && <span className="seat__folded-tag">Folded</span>}
-                      {isAllIn && !isFolded && <span className="seat__allin-tag">All-in</span>}
+                      <div className="seat__identity">
+                        <span className="seat__avatar" aria-hidden="true">{isHero ? '★' : '●'}</span>
+                        <span className="seat__label">{seatName(seat)} &middot; {seatMeta.label}</span>
+                      </div>
+                      <div className="seat__meta">
+                        <span className="seat__stack">{game.stacks[seat].toFixed(1)}bb</span>
+                        {game.stage === 'betting' && game.contributed[seat] > 0 && (
+                          <span className="seat__bet">bet {game.contributed[seat].toFixed(1)}bb</span>
+                        )}
+                        {isFolded && <span className="seat__folded-tag">Folded</span>}
+                        {isAllIn && !isFolded && <span className="seat__allin-tag">All-in</span>}
+                      </div>
                     </div>
                   </div>
                 );
