@@ -80,6 +80,42 @@
 [data-glow-color='red']    { --glow-hue: 355; }
 [data-glow-color='gold']   { --glow-hue: 45; }
 
+/* Shine border — animated gradient-ring border effect, ported from the
+   shadcn/magicui "shine-border" component (this project has no Tailwind/
+   shadcn CLI/TypeScript, so the border-mask technique is reproduced here
+   as plain CSS instead of pulling in that toolchain for one component). */
+.shine-border {
+  position: relative;
+}
+
+.shine-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 2px;
+  border-radius: inherit;
+  background-image: radial-gradient(
+    transparent, transparent, var(--gold), #f4f1e6, var(--gold), transparent, transparent
+  );
+  background-size: 300% 300%;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: shine-border-move 12s linear infinite;
+}
+
+@keyframes shine-border-move {
+  0% { background-position: 0% 0%; }
+  50% { background-position: 100% 100%; }
+  100% { background-position: 0% 0%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shine-border::before { animation: none; }
+}
+
 body { margin: 0; }
 
 .app {
@@ -100,26 +136,26 @@ body { margin: 0; }
   margin-bottom: 22px;
 }
 
-.brand { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 16px; }
 
 .brand__mark {
-  font-size: 30px;
+  font-size: 44px;
   color: var(--gold);
   line-height: 1;
 }
 
 .brand h1 {
   font-family: 'Space Grotesk', sans-serif;
-  font-size: 24px;
+  font-size: 34px;
   font-weight: 700;
   margin: 0;
   letter-spacing: 0.01em;
 }
 
 .brand__sub {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 16px;
 }
 
 .mode-nav { display: flex; gap: 8px; }
@@ -129,9 +165,9 @@ body { margin: 0; }
   border: 1px solid var(--border);
   color: var(--muted);
   font-family: 'Space Grotesk', sans-serif;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
-  padding: 9px 18px;
+  padding: 13px 26px;
   border-radius: 999px;
   cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
@@ -256,7 +292,7 @@ body { margin: 0; }
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(250px, 0.8fr);
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
 }
 
 @media (max-width: 860px) {
@@ -403,6 +439,12 @@ body { margin: 0; }
   text-align: center;
 }
 
+.seat__handtype--ghost {
+  color: var(--muted);
+  font-style: italic;
+  font-weight: 500;
+}
+
 .seat__stack {
   font-family: 'JetBrains Mono', monospace;
   font-size: 13px;
@@ -511,6 +553,18 @@ body { margin: 0; }
   border-radius: 999px;
 }
 
+.pot-display {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--gold);
+  background: rgba(10, 15, 13, 0.6);
+  border: 1px solid var(--border);
+  padding: 6px 16px;
+  border-radius: 999px;
+}
+
 .hole-cards { display: flex; gap: 14px; }
 .board-cards { display: flex; gap: 10px; }
 .board-cards .card { width: 60px; height: 84px; }
@@ -613,6 +667,8 @@ body { margin: 0; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 18px;
+  display: flex;
+  flex-direction: column;
 }
 
 .side-panel__header {
@@ -703,7 +759,8 @@ body { margin: 0; }
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 280px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -716,7 +773,13 @@ body { margin: 0; }
   color: var(--muted);
 }
 
-.history { margin-top: 20px; }
+.history {
+  margin-top: 20px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 
 .history h3 {
   font-family: 'Space Grotesk', sans-serif;

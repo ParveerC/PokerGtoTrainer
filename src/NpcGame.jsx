@@ -8,6 +8,39 @@ import { Card, TABLE_SEATS } from './components/Table.jsx';
 const NPC_NAMES = ['Nova', 'Ravi', 'Ida', 'Wolf', 'Coop'];
 const SEATS = [0, 1, 2, 3, 4, 5];
 
+const NPC_HELP = [
+  {
+    key: 'TABLE',
+    name: 'Table & blinds',
+    detail: 'A 6-max table (you + 5 NPCs). The button rotates one seat every hand, so you’ll play every position over time. SB posts 0.5bb, BB posts 1bb.',
+  },
+  {
+    key: 'BETTING',
+    name: 'Betting',
+    detail: 'One preflop betting round only: open (2.5bb) → 3-bet (3x) → jam (all-in), capped there — no further raising past a jam.',
+  },
+  {
+    key: 'SHOWDOWN',
+    name: 'Showdown',
+    detail: 'If 2+ players are still in once betting closes, the board runs straight out to a 5-card showdown — there’s no postflop betting. Side pots aren’t modeled.',
+  },
+  {
+    key: 'NPCS',
+    name: 'How NPCs decide',
+    detail: 'NPCs open and continue (call / 3-bet / fold) using the same positional range data as the Preflop Drill, split by hand strength — a simplification, not solver output.',
+  },
+  {
+    key: 'STACKS',
+    name: 'Stacks',
+    detail: 'Any seat (you included) tops back up to 100bb if it would start a hand below 1bb, so the table never gets stuck.',
+  },
+  {
+    key: 'KEYS',
+    name: 'Shortcuts',
+    detail: 'F to fold, C to call, R to raise / 3-bet / jam. N or Space deals the next hand once one ends.',
+  },
+];
+
 function seatName(seat) {
   return seat === 0 ? 'You' : NPC_NAMES[seat - 1];
 }
@@ -105,8 +138,57 @@ function applyAction(game, seat, action) {
   return { ...game, stacks, contributed, folded, allIn, currentBet, raiseCount, pending, log };
 }
 
+function NpcHelpModal({ open, onClose }) {
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="help-modal" role="dialog" aria-modal="true" aria-labelledby="npc-help-title">
+      <button type="button" className="help-modal__backdrop" aria-label="Close help" onClick={onClose} />
+      <div className="help-modal__panel">
+        <div className="help-modal__header">
+          <h2 id="npc-help-title">Playing vs NPCs</h2>
+          <button
+            type="button"
+            className="help-modal__close"
+            onClick={onClose}
+            aria-label="Close"
+            data-glow
+            data-glow-color="red"
+          >
+            ×
+          </button>
+        </div>
+        <p className="help-modal__intro">
+          A practice table against 5 range-based bots. Here's how a hand plays out and what's simplified.
+        </p>
+        <ul className="help-modal__list">
+          {NPC_HELP.map((item) => (
+            <li key={item.key} className="help-modal__item">
+              <div className="help-modal__item-head">
+                <span className="help-modal__badge">{item.key}</span>
+                <span className="help-modal__name">{item.name}</span>
+              </div>
+              <p className="help-modal__detail">{item.detail}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export default function NpcGame() {
   const [game, setGame] = useState(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const deckRef = useRef([]);
 
   useEffect(() => {
@@ -179,6 +261,13 @@ export default function NpcGame() {
         ...showLines,
         `${winLabel} win${winners.length > 1 ? '' : 's'} ${pot.toFixed(1)}bb with ${CATEGORY_LABEL[best.category]}`,
       ];
+      // Hero folded but the board still ran out (others played to showdown) —
+      // work out what hero would have made, purely for their own information.
+      if (prev.folded[0]) {
+        const heroScore = bestHand([...prev.holeCards[0], ...board]);
+        handCategories[0] = heroScore.category;
+        log.push(`You folded ${labelForHole(prev.holeCards[0])} — would have made ${CATEGORY_LABEL[heroScore.category]}`);
+      }
       return { ...prev, board, stacks, stage: 'over', winners, potFinal: pot, log, handCategories };
     });
   }, []);
@@ -251,10 +340,13 @@ export default function NpcGame() {
   }
 
   const heroWon = game.stage === 'over' && game.winners.includes(0);
+  const heroWouldHave = game.folded[0] && game.handCategories[0] !== undefined
+    ? CATEGORY_LABEL[game.handCategories[0]]
+    : null;
   const headline = game.stage !== 'over'
     ? ''
     : game.folded[0]
-      ? 'You folded this hand.'
+      ? (heroWouldHave ? `You folded — you would've made ${heroWouldHave}.` : 'You folded this hand.')
       : heroWon
         ? `You win ${game.potFinal.toFixed(1)}bb!`
         : `${game.winners.map((w) => seatName(w)).join(' & ')} took it — you lose this one.`;
@@ -264,13 +356,23 @@ export default function NpcGame() {
   return (
     <>
       <div className="mode-toolbar">
+        <button
+          type="button"
+          className="btn-help"
+          onClick={() => setHelpOpen(true)}
+          aria-haspopup="dialog"
+          data-glow
+          data-glow-color="purple"
+        >
+          ? Help
+        </button>
         <span className="npc-handnum">Hand #{game.handNum}</span>
       </div>
 
       <main className="table-area">
         <div className="table-col">
           <div className="felt__position-tag">You are {game.roles[0]}</div>
-          <div className="felt">
+          <div className="felt shine-border">
             <div className="table-seats" aria-label="6-max poker table">
               {SEATS.map((seat) => {
                 const role = game.roles[seat];
@@ -287,7 +389,7 @@ export default function NpcGame() {
                     className={[
                       'seat', seatMeta.className,
                       isHero ? 'seat--hero' : 'seat--villain',
-                      isFolded ? 'seat--folded' : '',
+                      isFolded && !isHero ? 'seat--folded' : '',
                       isToAct ? 'seat--toact' : '',
                       isWinner ? 'seat--winner' : '',
                     ].join(' ')}
@@ -295,14 +397,16 @@ export default function NpcGame() {
                   >
                     {seatMeta.dealer && <span className="seat__dealer" aria-label="Dealer button">D</span>}
                     <div className="seat__player">
-                      {!isFolded && (
+                      {(!isFolded || isHero) && (
                         <div className="seat__cards">
                           <Card card={game.holeCards[seat][0]} faceDown={!showCards} />
                           <Card card={game.holeCards[seat][1]} faceDown={!showCards} />
                         </div>
                       )}
                       {game.handCategories[seat] !== undefined && (
-                        <span className="seat__handtype">{CATEGORY_LABEL[game.handCategories[seat]]}</span>
+                        <span className={`seat__handtype ${isFolded ? 'seat__handtype--ghost' : ''}`}>
+                          {isFolded ? 'Would’ve had ' : ''}{CATEGORY_LABEL[game.handCategories[seat]]}
+                        </span>
                       )}
                       <div className="seat__identity">
                         <span className="seat__avatar" aria-hidden="true">{isHero ? '★' : '●'}</span>
@@ -320,10 +424,10 @@ export default function NpcGame() {
                   </div>
                 );
               })}
-              <div className="table-seats__pot" aria-hidden="true">Pot {pot.toFixed(1)}bb</div>
             </div>
 
             <div className="felt__center">
+              <div className="pot-display">Pot {pot.toFixed(1)}bb</div>
               {game.board.length > 0 && (
                 <div className="board-cards">
                   {game.board.map((c, i) => <Card key={i} card={c} />)}
@@ -366,7 +470,7 @@ export default function NpcGame() {
           </div>
         </div>
 
-        <aside className="side-panel">
+        <aside className="side-panel shine-border">
           <div className="side-panel__header">
             <h2>Table</h2>
             <span className="side-panel__pct">6-max</span>
@@ -399,6 +503,8 @@ export default function NpcGame() {
         showdown with no further betting, and side pots aren't modeled. Stacks top back up to 100bb if
         they'd start a hand below 1bb.
       </footer>
+
+      <NpcHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
   );
 }

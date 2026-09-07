@@ -269,7 +269,7 @@ export default function DrillGame() {
       <main className="table-area">
         <div className="table-col">
           <div className="felt__position-tag">{position.label} &middot; opens {rangePct.toFixed(0)}% of hands</div>
-          <div className="felt">
+          <div className="felt shine-border">
           <TableSeats heroKey={position.key} />
           <div className="felt__center">
             <div className="hole-cards">
@@ -320,7 +320,7 @@ export default function DrillGame() {
           </div>
         </div>
 
-        <aside className="side-panel">
+        <aside className="side-panel shine-border">
           <div className="side-panel__header">
             <h2>{position.key} opening range</h2>
             <span className="side-panel__pct">{rangePct.toFixed(0)}%</span>
