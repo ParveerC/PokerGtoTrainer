@@ -20,5 +20,19 @@ export function randomPosition(positions) {
   return positions[Math.floor(Math.random() * positions.length)];
 }
 
+// Fisher-Yates shuffle of a full 52-card deck, for dealing multiple hands
+// plus a community-card runout from one consistent deck (no repeated cards).
+export function shuffledDeck() {
+  const deck = [];
+  for (const r of RANKS) {
+    for (const s of SUITS) deck.push({ rank: r, suit: s });
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
 export const SUIT_SYMBOL = { s: '\u2660', h: '\u2665', d: '\u2666', c: '\u2663' };
 export const SUIT_COLOR = { s: 'spade', h: 'heart', d: 'diamond', c: 'club' };

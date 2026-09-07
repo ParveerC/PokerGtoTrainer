@@ -1,0 +1,396 @@
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { handTypeLabel } from './lib/ranges.js';
+import { shuffledDeck, SUIT_SYMBOL } from './lib/deck.js';
+import { npcDecide, raiseTargetBb, roleForSeat, ROLE_ORDER } from './lib/npcEngine.js';
+import { bestHand, compareScore, CATEGORY_LABEL } from './lib/handEval.js';
+import { Card, TABLE_SEATS } from './components/Table.jsx';
+
+const NPC_NAMES = ['Nova', 'Ravi', 'Ida', 'Wolf', 'Coop'];
+const SEATS = [0, 1, 2, 3, 4, 5];
+
+function seatName(seat) {
+  return seat === 0 ? 'You' : NPC_NAMES[seat - 1];
+}
+
+function seatDisplayName(seat, roles) {
+  return `${seatName(seat)} (${roles[seat]})`;
+}
+
+function labelForHole([a, b]) {
+  return handTypeLabel(a.rank, b.rank, a.suit === b.suit);
+}
+
+function seatsAfter(seat, actionOrder, filterFn) {
+  const idx = actionOrder.indexOf(seat);
+  const rotated = [...actionOrder.slice(idx + 1), ...actionOrder.slice(0, idx + 1)];
+  return rotated.filter((s) => s !== seat && filterFn(s));
+}
+
+function startHand(prevStacks, buttonSeat, handNum, deckRef) {
+  // Anyone who'd start a hand below 1bb (hero included) tops back up to
+  // 100bb — this is a practice table, not a bankroll tracker.
+  const stacks = prevStacks.map((s) => (s < 1 ? 100 : s));
+  const deck = shuffledDeck();
+  const holeCards = SEATS.map(() => [deck.pop(), deck.pop()]);
+  deckRef.current = deck;
+
+  const roles = SEATS.map((s) => roleForSeat(s, buttonSeat));
+  const actionOrder = ROLE_ORDER.map((r) => roles.indexOf(r));
+  const contributed = Array(6).fill(0);
+  const folded = Array(6).fill(false);
+  const allIn = Array(6).fill(false);
+
+  const sbSeat = roles.indexOf('SB');
+  const bbSeat = roles.indexOf('BB');
+  const sbPost = Math.min(0.5, stacks[sbSeat]);
+  const bbPost = Math.min(1, stacks[bbSeat]);
+  stacks[sbSeat] -= sbPost;
+  contributed[sbSeat] = sbPost;
+  stacks[bbSeat] -= bbPost;
+  contributed[bbSeat] = bbPost;
+  if (stacks[sbSeat] <= 0.001) { stacks[sbSeat] = 0; allIn[sbSeat] = true; }
+  if (stacks[bbSeat] <= 0.001) { stacks[bbSeat] = 0; allIn[bbSeat] = true; }
+
+  const pending = actionOrder.slice(0, 5).filter((s) => !allIn[s]); // UTG..SB; BB only enters if raised on
+
+  const log = [
+    `Hand ${handNum} — ${seatDisplayName(buttonSeat, roles)} has the button`,
+    `${seatDisplayName(sbSeat, roles)} posts 0.5bb`,
+    `${seatDisplayName(bbSeat, roles)} posts 1bb`,
+  ];
+
+  return {
+    buttonSeat, handNum, roles, actionOrder, holeCards, board: [],
+    stacks, contributed, folded, allIn,
+    currentBet: bbPost, raiseCount: 0, pending,
+    stage: 'betting', log, winners: [], potFinal: 0,
+  };
+}
+
+function applyAction(game, seat, action) {
+  const stacks = [...game.stacks];
+  const contributed = [...game.contributed];
+  const folded = [...game.folded];
+  const allIn = [...game.allIn];
+  let currentBet = game.currentBet;
+  let raiseCount = game.raiseCount;
+  let pending = [...game.pending];
+  const log = [...game.log];
+  const label = seatDisplayName(seat, game.roles);
+
+  if (action === 'fold') {
+    folded[seat] = true;
+    pending.shift();
+    log.push(`${label} folds`);
+  } else if (action === 'call') {
+    const toCall = Math.min(currentBet - contributed[seat], stacks[seat]);
+    stacks[seat] -= toCall;
+    contributed[seat] += toCall;
+    if (stacks[seat] <= 0.001) { stacks[seat] = 0; allIn[seat] = true; }
+    pending.shift();
+    log.push(`${label} calls${allIn[seat] ? ' (all-in)' : ''} — ${contributed[seat].toFixed(1)}bb total`);
+  } else if (action === 'raise') {
+    const seatTotal = stacks[seat] + contributed[seat];
+    const target = raiseTargetBb(raiseCount, currentBet, seatTotal);
+    const add = Math.min(target - contributed[seat], stacks[seat]);
+    stacks[seat] -= add;
+    contributed[seat] += add;
+    currentBet = Math.max(currentBet, contributed[seat]);
+    raiseCount += 1;
+    if (stacks[seat] <= 0.001) { stacks[seat] = 0; allIn[seat] = true; }
+    pending = seatsAfter(seat, game.actionOrder, (s) => !folded[s] && !allIn[s]);
+    log.push(`${label} raises to ${currentBet.toFixed(1)}bb${allIn[seat] ? ' (all-in)' : ''}`);
+  }
+
+  return { ...game, stacks, contributed, folded, allIn, currentBet, raiseCount, pending, log };
+}
+
+export default function NpcGame() {
+  const [game, setGame] = useState(null);
+  const deckRef = useRef([]);
+
+  useEffect(() => {
+    setGame((prev) => prev ?? startHand(Array(6).fill(100), 0, 1, deckRef));
+  }, []);
+
+  const handleNextHand = useCallback(() => {
+    setGame((prev) => {
+      const prevStacks = prev ? prev.stacks : Array(6).fill(100);
+      const nextButton = prev ? (prev.buttonSeat + 1) % 6 : 0;
+      const nextHandNum = prev ? prev.handNum + 1 : 1;
+      return startHand(prevStacks, nextButton, nextHandNum, deckRef);
+    });
+  }, []);
+
+  const doNpcAction = useCallback((seat) => {
+    setGame((prev) => {
+      if (!prev || prev.stage !== 'betting' || prev.pending[0] !== seat) return prev;
+      const role = prev.roles[seat];
+      const decision = npcDecide({
+        role,
+        handLabel: labelForHole(prev.holeCards[seat]),
+        stackBb: prev.stacks[seat] + prev.contributed[seat],
+        raiseCount: prev.raiseCount,
+      });
+      return applyAction(prev, seat, decision.action);
+    });
+  }, []);
+
+  const heroAct = useCallback((action) => {
+    setGame((prev) => {
+      if (!prev || prev.stage !== 'betting' || prev.pending[0] !== 0) return prev;
+      return applyAction(prev, 0, action);
+    });
+  }, []);
+
+  const resolveHandEnd = useCallback(() => {
+    setGame((prev) => {
+      if (!prev || prev.stage !== 'betting') return prev;
+      const winner = prev.folded.findIndex((f) => !f);
+      const pot = prev.contributed.reduce((a, b) => a + b, 0);
+      const stacks = [...prev.stacks];
+      stacks[winner] += pot;
+      const log = [...prev.log, `${seatDisplayName(winner, prev.roles)} wins ${pot.toFixed(1)}bb — everyone else folded`];
+      return { ...prev, stacks, stage: 'over', winners: [winner], potFinal: pot, log };
+    });
+  }, []);
+
+  const resolveShowdown = useCallback(() => {
+    setGame((prev) => {
+      if (!prev || prev.stage !== 'betting') return prev;
+      const deck = deckRef.current;
+      const board = deck.splice(0, 5);
+      const activeSeats = SEATS.filter((s) => !prev.folded[s]);
+      const scored = activeSeats.map((s) => ({ seat: s, score: bestHand([...prev.holeCards[s], ...board]) }));
+      let best = scored[0].score;
+      for (const sc of scored) if (compareScore(sc.score, best) > 0) best = sc.score;
+      const winners = scored.filter((sc) => compareScore(sc.score, best) === 0).map((sc) => sc.seat);
+      const pot = prev.contributed.reduce((a, b) => a + b, 0);
+      const share = pot / winners.length;
+      const stacks = [...prev.stacks];
+      for (const w of winners) stacks[w] += share;
+      const boardStr = board.map((c) => `${c.rank}${SUIT_SYMBOL[c.suit]}`).join(' ');
+      const showLines = activeSeats.map((s) => `${seatDisplayName(s, prev.roles)} shows ${labelForHole(prev.holeCards[s])}`);
+      const winLabel = winners.map((w) => seatDisplayName(w, prev.roles)).join(' & ');
+      const log = [
+        ...prev.log,
+        `Board: ${boardStr}`,
+        ...showLines,
+        `${winLabel} win${winners.length > 1 ? '' : 's'} ${pot.toFixed(1)}bb with ${CATEGORY_LABEL[best.category]}`,
+      ];
+      return { ...prev, board, stacks, stage: 'over', winners, potFinal: pot, log };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!game || game.stage !== 'betting') return undefined;
+    const activeCount = game.folded.filter((f) => !f).length;
+    if (activeCount <= 1) {
+      resolveHandEnd();
+      return undefined;
+    }
+    if (game.pending.length === 0) {
+      resolveShowdown();
+      return undefined;
+    }
+    const seat = game.pending[0];
+    if (seat === 0) return undefined;
+    const timer = setTimeout(() => doNpcAction(seat), 700);
+    return () => clearTimeout(timer);
+  }, [game, resolveHandEnd, resolveShowdown, doNpcAction]);
+
+  const heroTurn = !!game && game.stage === 'betting' && game.pending[0] === 0;
+
+  const heroOptions = useMemo(() => {
+    if (!heroTurn) return [];
+    if (game.raiseCount === 0) return ['fold', 'raise'];
+    if (game.raiseCount <= 2) return ['fold', 'call', 'raise'];
+    return ['fold', 'call'];
+  }, [heroTurn, game]);
+
+  const raiseTarget = useMemo(() => {
+    if (!game) return 0;
+    const seatTotal = game.stacks[0] + game.contributed[0];
+    return raiseTargetBb(game.raiseCount, game.currentBet, seatTotal);
+  }, [game]);
+
+  const raiseLabel = !game ? '' : game.raiseCount === 0
+    ? `Raise to ${raiseTarget.toFixed(1)}bb`
+    : game.raiseCount === 1
+      ? `3-Bet to ${raiseTarget.toFixed(1)}bb`
+      : `Jam ${raiseTarget.toFixed(1)}bb`;
+
+  const callAmount = !game ? 0 : Math.min(game.currentBet - game.contributed[0], game.stacks[0]);
+
+  useEffect(() => {
+    function onKey(e) {
+      if (!heroTurn) return;
+      const k = e.key.toLowerCase();
+      if (k === 'f' && heroOptions.includes('fold')) heroAct('fold');
+      if (k === 'c' && heroOptions.includes('call')) heroAct('call');
+      if (k === 'r' && heroOptions.includes('raise')) heroAct('raise');
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [heroTurn, heroOptions, heroAct]);
+
+  useEffect(() => {
+    function onKey(e) {
+      if (game && game.stage === 'over' && (e.key.toLowerCase() === 'n' || e.key === ' ')) {
+        e.preventDefault();
+        handleNextHand();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [game, handleNextHand]);
+
+  if (!game) {
+    return <div className="npc-loading">Shuffling up&hellip;</div>;
+  }
+
+  const heroWon = game.stage === 'over' && game.winners.includes(0);
+  const headline = game.stage !== 'over'
+    ? ''
+    : game.folded[0]
+      ? 'You folded this hand.'
+      : heroWon
+        ? `You win ${game.potFinal.toFixed(1)}bb!`
+        : `${game.winners.map((w) => seatName(w)).join(' & ')} took it — you lose this one.`;
+
+  const pot = game.stage === 'over' ? game.potFinal : game.contributed.reduce((a, b) => a + b, 0);
+
+  return (
+    <>
+      <div className="mode-toolbar">
+        <span className="npc-handnum">Hand #{game.handNum}</span>
+      </div>
+
+      <main className="table-area">
+        <div className="table-col">
+          <div className="felt__position-tag">You are {game.roles[0]}</div>
+          <div className="felt">
+            <div className="table-seats" aria-label="6-max poker table">
+              {SEATS.map((seat) => {
+                const role = game.roles[seat];
+                const seatMeta = TABLE_SEATS.find((t) => t.key === role);
+                const isHero = seat === 0;
+                const isToAct = game.stage === 'betting' && game.pending[0] === seat;
+                const isFolded = game.folded[seat];
+                const isAllIn = game.allIn[seat];
+                const isWinner = game.stage === 'over' && game.winners.includes(seat);
+                const showCards = isHero || (game.stage === 'over' && !isFolded);
+                return (
+                  <div
+                    key={seat}
+                    className={[
+                      'seat', seatMeta.className,
+                      isHero ? 'seat--hero' : 'seat--villain',
+                      isFolded ? 'seat--folded' : '',
+                      isToAct ? 'seat--toact' : '',
+                      isWinner ? 'seat--winner' : '',
+                    ].join(' ')}
+                    title={seatMeta.full}
+                  >
+                    {seatMeta.dealer && <span className="seat__dealer" aria-label="Dealer button">D</span>}
+                    <div className="seat__player">
+                      {!isFolded && (
+                        <div className="seat__cards">
+                          <Card card={game.holeCards[seat][0]} faceDown={!showCards} />
+                          <Card card={game.holeCards[seat][1]} faceDown={!showCards} />
+                        </div>
+                      )}
+                      <span className="seat__avatar" aria-hidden="true">{isHero ? '★' : '●'}</span>
+                      <span className="seat__label">{seatName(seat)} &middot; {seatMeta.label}</span>
+                      <span className="seat__stack">{game.stacks[seat].toFixed(1)}bb</span>
+                      {game.stage === 'betting' && game.contributed[seat] > 0 && (
+                        <span className="seat__bet">bet {game.contributed[seat].toFixed(1)}bb</span>
+                      )}
+                      {isFolded && <span className="seat__folded-tag">Folded</span>}
+                      {isAllIn && !isFolded && <span className="seat__allin-tag">All-in</span>}
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="table-seats__pot" aria-hidden="true">Pot {pot.toFixed(1)}bb</div>
+            </div>
+
+            <div className="felt__center">
+              {game.board.length > 0 && (
+                <div className="board-cards">
+                  {game.board.map((c, i) => <Card key={i} card={c} />)}
+                </div>
+              )}
+              <div className="hole-cards">
+                <Card card={game.holeCards[0][0]} />
+                <Card card={game.holeCards[0][1]} />
+              </div>
+
+              {game.stage === 'betting' ? (
+                heroTurn ? (
+                  <div className="actions">
+                    <button className="btn btn--fold" onClick={() => heroAct('fold')} data-glow data-glow-color="red">
+                      Fold <kbd>F</kbd>
+                    </button>
+                    {heroOptions.includes('call') && (
+                      <button className="btn btn--call" onClick={() => heroAct('call')} data-glow data-glow-color="blue">
+                        Call {callAmount.toFixed(1)}bb <kbd>C</kbd>
+                      </button>
+                    )}
+                    {heroOptions.includes('raise') && (
+                      <button className="btn btn--raise" onClick={() => heroAct('raise')} data-glow data-glow-color="green">
+                        {raiseLabel} <kbd>R</kbd>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="waiting-note">Waiting for {seatDisplayName(game.pending[0], game.roles)}&hellip;</div>
+                )
+              ) : (
+                <div className={`feedback ${heroWon ? 'feedback--good' : 'feedback--bad'}`}>
+                  <p className="feedback__headline">{headline}</p>
+                  <button className="btn btn--next" onClick={handleNextHand} data-glow data-glow-color="gold">
+                    Next hand <kbd>N</kbd>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <aside className="side-panel">
+          <div className="side-panel__header">
+            <h2>Table</h2>
+            <span className="side-panel__pct">6-max</span>
+          </div>
+          <ul className="stack-list">
+            {SEATS.map((seat) => (
+              <li key={seat} className={seat === 0 ? 'stack-list__hero' : ''}>
+                <span>{seatName(seat)}</span>
+                <span>{game.roles[seat]}</span>
+                <span>{game.stacks[seat].toFixed(1)}bb</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="history">
+            <h3>Hand log</h3>
+            <ul className="log-list">
+              {[...game.log].reverse().slice(0, 24).map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        </aside>
+      </main>
+
+      <footer className="app__footer">
+        NPCs open with their position's range from the drill and continue (call/3-bet/fold) using that
+        same range, split by hand strength — a simplification, not solver output. One preflop betting
+        round only (open &rarr; 3-bet &rarr; jam); if action goes past that, the board runs straight to
+        showdown with no further betting, and side pots aren't modeled. Stacks top back up to 100bb if
+        they'd start a hand below 1bb.
+      </footer>
+    </>
+  );
+}
