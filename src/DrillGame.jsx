@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { POSITIONS, STACK_DEPTHS, getRange, handTypeLabel } from './lib/ranges.js';
 import { dealHand, randomPosition } from './lib/deck.js';
+import { loadJSON, saveJSON } from './lib/storage.js';
 import { Card, TableSeats } from './components/Table.jsx';
 
 const RANK_ORDER = ['A','K','Q','J','T','9','8','7','6','5','4','3','2'];
+const LIFETIME_KEY = 'rangeFirst:lifetimeDrillStats';
 
 const POSITION_HELP = [
   {
@@ -137,6 +139,7 @@ export default function DrillGame() {
   const [decision, setDecision] = useState(null); // 'fold' | 'raise'
   const [answered, setAnswered] = useState(false);
   const [stats, setStats] = useState({ hands: 0, correct: 0, streak: 0, bestStreak: 0 });
+  const [lifetime, setLifetime] = useState(() => loadJSON(LIFETIME_KEY, { hands: 0, correct: 0 }));
   const [history, setHistory] = useState([]);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -177,6 +180,11 @@ export default function DrillGame() {
         bestStreak: Math.max(s.bestStreak, streak),
       };
     });
+    setLifetime((l) => {
+      const next = { hands: l.hands + 1, correct: l.correct + (isCorrect ? 1 : 0) };
+      saveJSON(LIFETIME_KEY, next);
+      return next;
+    });
     setHistory((h) => [
       { hand: heroLabel, position: position.label, action, correctAction, isCorrect },
       ...h,
@@ -199,6 +207,9 @@ export default function DrillGame() {
   }, [answered, submit, dealNew]);
 
   const accuracy = stats.hands ? Math.round((stats.correct / stats.hands) * 100) : 0;
+  const wrongSession = stats.hands - stats.correct;
+  const wrongLifetime = lifetime.hands - lifetime.correct;
+  const lifetimeAccuracy = lifetime.hands ? Math.round((lifetime.correct / lifetime.hands) * 100) : 0;
 
   return (
     <>
@@ -215,12 +226,16 @@ export default function DrillGame() {
         </button>
         <div className="stat-line">
           <div className="stat-line__item">
-            <span className="stat-line__value">{accuracy}%</span>
-            <span className="stat-line__label">accuracy</span>
+            <span className="stat-line__value stat-line__value--good">{stats.correct}</span>
+            <span className="stat-line__label">right</span>
           </div>
           <div className="stat-line__item">
-            <span className="stat-line__value">{stats.hands}</span>
-            <span className="stat-line__label">hands</span>
+            <span className="stat-line__value stat-line__value--bad">{wrongSession}</span>
+            <span className="stat-line__label">wrong</span>
+          </div>
+          <div className="stat-line__item">
+            <span className="stat-line__value">{accuracy}%</span>
+            <span className="stat-line__label">accuracy</span>
           </div>
           <div className="stat-line__item">
             <span className="stat-line__value">{stats.streak}</span>
@@ -329,6 +344,24 @@ export default function DrillGame() {
           <p className="side-panel__hint">
             {answered ? 'Gold cells are in the opening range.' : 'Fold or raise to reveal the range.'}
           </p>
+
+          <div className="lifetime-panel">
+            <h3>Lifetime (this browser)</h3>
+            <div className="stat-line stat-line--compact">
+              <div className="stat-line__item">
+                <span className="stat-line__value stat-line__value--good">{lifetime.correct}</span>
+                <span className="stat-line__label">right</span>
+              </div>
+              <div className="stat-line__item">
+                <span className="stat-line__value stat-line__value--bad">{wrongLifetime}</span>
+                <span className="stat-line__label">wrong</span>
+              </div>
+              <div className="stat-line__item">
+                <span className="stat-line__value">{lifetimeAccuracy}%</span>
+                <span className="stat-line__label">accuracy</span>
+              </div>
+            </div>
+          </div>
 
           <div className="history">
             <h3>Recent hands</h3>
