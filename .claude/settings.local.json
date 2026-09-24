@@ -1,7 +1,11 @@
 {
   "permissions": {
     "allow": [
-      "PowerShell(npm run dev)"
+      "PowerShell(npm run dev)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:5173/ --max-time 3)",
+      "Bash(curl -s http://localhost:5173/src/App.jsx)",
+      "Bash(curl -s http://localhost:5173/src/DrillGame.jsx)",
+      "Bash(curl -s http://localhost:5173/src/components/AccountWidget.jsx)"
     ]
   }
 }

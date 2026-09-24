@@ -1,7 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { POSITIONS, STACK_DEPTHS, getRange, handTypeLabel } from './lib/ranges.js';
 import { dealHand, randomPosition } from './lib/deck.js';
 import { loadJSON, saveJSON } from './lib/storage.js';
+import { fetchDrillStats, upsertDrillStats } from './lib/drillStats.js';
+import { useAuth } from './context/AuthContext.jsx';
 import { Card, TableSeats } from './components/Table.jsx';
 
 const RANK_ORDER = ['A','K','Q','J','T','9','8','7','6','5','4','3','2'];
@@ -143,6 +145,38 @@ export default function DrillGame() {
   const [history, setHistory] = useState([]);
   const [helpOpen, setHelpOpen] = useState(false);
 
+  const { user } = useAuth();
+  const lifetimeRef = useRef(lifetime);
+  useEffect(() => { lifetimeRef.current = lifetime; }, [lifetime]);
+
+  const syncedUserIdRef = useRef(null);
+  useEffect(() => {
+    if (!user) {
+      syncedUserIdRef.current = null;
+      return;
+    }
+    if (syncedUserIdRef.current === user.id) return;
+    syncedUserIdRef.current = user.id;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const remote = await fetchDrillStats(user.id);
+        if (cancelled) return;
+        if (remote) {
+          setLifetime(remote);
+          saveJSON(LIFETIME_KEY, remote);
+        } else {
+          await upsertDrillStats(user.id, lifetimeRef.current);
+        }
+      } catch (err) {
+        console.error('Failed to sync lifetime drill stats:', err);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [user]);
+
   const dealNew = useCallback(() => {
     const pos = posMode === 'ANY' ? randomPosition(POSITIONS) : POSITIONS.find((p) => p.key === posMode);
     setPosition(pos);
@@ -183,13 +217,18 @@ export default function DrillGame() {
     setLifetime((l) => {
       const next = { hands: l.hands + 1, correct: l.correct + (isCorrect ? 1 : 0) };
       saveJSON(LIFETIME_KEY, next);
+      if (user) {
+        upsertDrillStats(user.id, next).catch((err) => {
+          console.error('Failed to save lifetime drill stats:', err);
+        });
+      }
       return next;
     });
     setHistory((h) => [
       { hand: heroLabel, position: position.label, action, correctAction, isCorrect },
       ...h,
     ].slice(0, 12));
-  }, [answered, correctAction, heroLabel, position]);
+  }, [answered, correctAction, heroLabel, position, user]);
 
   useEffect(() => {
     function onKey(e) {
@@ -346,7 +385,7 @@ export default function DrillGame() {
           </p>
 
           <div className="lifetime-panel">
-            <h3>Lifetime (this browser)</h3>
+            <h3>{user ? 'Lifetime (your account)' : 'Lifetime (this browser)'}</h3>
             <div className="stat-line stat-line--compact">
               <div className="stat-line__item">
                 <span className="stat-line__value stat-line__value--good">{lifetime.correct}</span>
@@ -382,6 +421,7 @@ export default function DrillGame() {
       <footer className="app__footer">
         Ranges are hand-curated to match commonly-published solver-style charts, not licensed solver
         output — treat as a training model, not exact GTO. Best streak this session: {stats.bestStreak}.
+        {' '}{user ? 'Signed in — lifetime stats sync to your account.' : 'Sign in to save lifetime stats to an account instead of just this browser.'}
       </footer>
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
