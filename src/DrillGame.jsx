@@ -1,8 +1,13 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { POSITIONS, STACK_DEPTHS, getRange, handTypeLabel } from './lib/ranges.js';
-import { dealHand, randomPosition } from './lib/deck.js';
+import { dealHand, randomPosition, cardsForHandType } from './lib/deck.js';
 import { loadJSON, saveJSON } from './lib/storage.js';
 import { fetchDrillStats, upsertDrillStats } from './lib/drillStats.js';
+import {
+  loadLocalResults, appendLocalResult, fetchHandResults, insertHandResult, insertHandResults,
+} from './lib/handResults.js';
+import { pickLeakSpot } from './lib/leaks.js';
+import LeakReport from './components/LeakReport.jsx';
 import { useAuth } from './context/AuthContext.jsx';
 import { Card, TableSeats } from './components/Table.jsx';
 
@@ -134,7 +139,7 @@ function RangeMatrix({ rangeSet, heroLabel, revealed }) {
 }
 
 export default function DrillGame() {
-  const [posMode, setPosMode] = useState('ANY'); // 'ANY' or a position key
+  const [posMode, setPosMode] = useState('ANY'); // 'ANY' | 'LEAK' | a position key
   const [stackKey, setStackKey] = useState('100');
   const [position, setPosition] = useState(POSITIONS[0]);
   const [holeCards, setHoleCards] = useState(() => dealHand());
@@ -144,10 +149,50 @@ export default function DrillGame() {
   const [lifetime, setLifetime] = useState(() => loadJSON(LIFETIME_KEY, { hands: 0, correct: 0 }));
   const [history, setHistory] = useState([]);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  // Every decision (hand_results rows), oldest first. Account rows when
+  // signed in, this browser's rows otherwise.
+  const [results, setResults] = useState(() => loadLocalResults());
+  const [saveError, setSaveError] = useState('');
+  const [leakSpot, setLeakSpot] = useState(null); // why the Leak Drill dealt this hand
 
   const { user } = useAuth();
   const lifetimeRef = useRef(lifetime);
   useEffect(() => { lifetimeRef.current = lifetime; }, [lifetime]);
+
+  const resultsRef = useRef(results);
+  useEffect(() => { resultsRef.current = results; }, [results]);
+
+  // Load per-hand history from the account (or this browser when signed
+  // out). The first time an account has no rows, upload this browser's
+  // history so earlier practice still counts toward the leak drill.
+  useEffect(() => {
+    if (!user) {
+      setResults(loadLocalResults());
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        let remote = await fetchHandResults(user.id);
+        if (!remote.length) {
+          const local = loadLocalResults();
+          if (local.length) {
+            await insertHandResults(user.id, local);
+            remote = local;
+          }
+        }
+        if (!cancelled) {
+          setResults(remote);
+          setSaveError('');
+        }
+      } catch (err) {
+        console.error('Failed to load hand history:', err);
+        if (!cancelled) setSaveError('Could not load your hand history from your account.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user]);
 
   const syncedUserIdRef = useRef(null);
   useEffect(() => {
@@ -177,15 +222,26 @@ export default function DrillGame() {
     return () => { cancelled = true; };
   }, [user]);
 
+  const lastSpotRef = useRef(null);
   const dealNew = useCallback(() => {
-    const pos = posMode === 'ANY' ? randomPosition(POSITIONS) : POSITIONS.find((p) => p.key === posMode);
-    setPosition(pos);
-    setHoleCards(dealHand());
+    if (posMode === 'LEAK') {
+      const spot = pickLeakSpot(resultsRef.current, stackKey, { avoid: lastSpotRef.current });
+      lastSpotRef.current = spot;
+      setLeakSpot(spot);
+      setPosition(POSITIONS.find((p) => p.key === spot.position));
+      setHoleCards(cardsForHandType(spot.hand));
+    } else {
+      setLeakSpot(null);
+      setPosition(posMode === 'ANY' ? randomPosition(POSITIONS) : POSITIONS.find((p) => p.key === posMode));
+      setHoleCards(dealHand());
+    }
     setDecision(null);
     setAnswered(false);
-  }, [posMode]);
+  }, [posMode, stackKey]);
 
   useEffect(() => { dealNew(); /* eslint-disable-next-line */ }, [posMode]);
+  // Leak Drill spots are picked per stack depth, so re-deal when it changes.
+  useEffect(() => { if (posMode === 'LEAK') dealNew(); /* eslint-disable-next-line */ }, [stackKey]);
 
   const { set: rangeSet, pct: rangePct } = useMemo(
     () => getRange(position.key, stackKey),
@@ -228,7 +284,30 @@ export default function DrillGame() {
       { hand: heroLabel, position: position.label, action, correctAction, isCorrect },
       ...h,
     ].slice(0, 12));
-  }, [answered, correctAction, heroLabel, position, user]);
+
+    const row = {
+      created_at: new Date().toISOString(),
+      mode: posMode === 'LEAK' ? 'leak' : 'drill',
+      position: position.key,
+      stack: stackKey,
+      hand: heroLabel,
+      cards: holeCards.map((c) => `${c.rank}${c.suit}`).join(''),
+      action,
+      correct_action: correctAction,
+      is_correct: isCorrect,
+    };
+    setResults((r) => [...r, row]);
+    if (user) {
+      insertHandResult(user.id, row)
+        .then(() => setSaveError(''))
+        .catch((err) => {
+          console.error('Failed to save hand result:', err);
+          setSaveError('Last hand was not saved to your account.');
+        });
+    } else {
+      appendLocalResult(row);
+    }
+  }, [answered, correctAction, heroLabel, position, user, posMode, stackKey, holeCards]);
 
   useEffect(() => {
     function onKey(e) {
@@ -263,6 +342,16 @@ export default function DrillGame() {
         >
           ? Help
         </button>
+        <button
+          type="button"
+          className="btn-help"
+          onClick={() => setReportOpen(true)}
+          aria-haspopup="dialog"
+          data-glow
+          data-glow-color="purple"
+        >
+          Leak Report
+        </button>
         <div className="stat-line">
           <div className="stat-line__item">
             <span className="stat-line__value stat-line__value--good">{stats.correct}</span>
@@ -293,6 +382,13 @@ export default function DrillGame() {
               data-glow
               data-glow-color="blue"
             >Mixed</button>
+            <button
+              className={`chip chip--leak ${posMode === 'LEAK' ? 'chip--active' : ''}`}
+              onClick={() => setPosMode('LEAK')}
+              title="Deals the spots you miss most often, plus borderline hands"
+              data-glow
+              data-glow-color="red"
+            >Leak drill</button>
             {POSITIONS.map((p) => (
               <button
                 key={p.key}
@@ -323,6 +419,15 @@ export default function DrillGame() {
       <main className="table-area">
         <div className="table-col">
           <div className="felt__position-tag">{position.label} &middot; opens {rangePct.toFixed(0)}% of hands</div>
+          {leakSpot && (
+            <div className={`leak-tag leak-tag--${leakSpot.reason}`}>
+              {leakSpot.reason === 'leak' && leakSpot.stats
+                ? `Leak drill · missed ${leakSpot.stats.recentMisses} of your last ${leakSpot.stats.recent.length} here`
+                : leakSpot.reason === 'borderline'
+                  ? 'Leak drill · borderline spot'
+                  : 'Leak drill · random check'}
+            </div>
+          )}
           <div className="felt shine-border">
           <TableSeats heroKey={position.key} />
           <div className="felt__center">
@@ -421,10 +526,18 @@ export default function DrillGame() {
       <footer className="app__footer">
         Ranges are hand-curated to match commonly-published solver-style charts, not licensed solver
         output — treat as a training model, not exact GTO. Best streak this session: {stats.bestStreak}.
-        {' '}{user ? 'Signed in — lifetime stats sync to your account.' : 'Sign in to save lifetime stats to an account instead of just this browser.'}
+        {' '}{user ? 'Signed in — every hand is saved to your account.' : 'Sign in to save every hand to an account instead of just this browser.'}
+        {saveError && <span className="save-error"> {saveError}</span>}
       </footer>
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <LeakReport
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        results={results}
+        signedIn={!!user}
+        onDrill={() => { setReportOpen(false); setPosMode('LEAK'); }}
+      />
     </>
   );
 }

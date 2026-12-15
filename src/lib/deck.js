@@ -36,3 +36,20 @@ export function shuffledDeck() {
 
 export const SUIT_SYMBOL = { s: '\u2660', h: '\u2665', d: '\u2666', c: '\u2663' };
 export const SUIT_COLOR = { s: 'spade', h: 'heart', d: 'diamond', c: 'club' };
+
+// Concrete hole cards for a hand-type label ("AKs", "77", "T9o"), with
+// random suits that match the label. Used by the Leak Drill, which picks
+// a hand type first and then needs real cards to show.
+export function cardsForHandType(label, rng = Math.random) {
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+  const hi = label[0];
+  const lo = label[1];
+  if (label.length === 2) {
+    const s1 = pick(SUITS);
+    const s2 = pick(SUITS.filter((s) => s !== s1));
+    return [{ rank: hi, suit: s1 }, { rank: lo, suit: s2 }];
+  }
+  const s1 = pick(SUITS);
+  const s2 = label[2] === 's' ? s1 : pick(SUITS.filter((s) => s !== s1));
+  return [{ rank: hi, suit: s1 }, { rank: lo, suit: s2 }];
+}
