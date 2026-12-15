@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import DrillGame from './DrillGame.jsx';
 import NpcGame from './NpcGame.jsx';
+import DefendGame from './DefendGame.jsx';
 import AccountWidget from './components/AccountWidget.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { useSpotlightEffect } from './hooks/useSpotlightEffect.js';
 import './App.css';
 
 export default function App() {
-  const [mode, setMode] = useState('drill'); // 'drill' | 'npc'
+  const [mode, setMode] = useState('drill'); // 'drill' | 'defend' | 'npc'
 
   useSpotlightEffect();
 
@@ -34,6 +35,15 @@ export default function App() {
             </button>
             <button
               type="button"
+              className={`mode-nav__btn ${mode === 'defend' ? 'mode-nav__btn--active' : ''}`}
+              onClick={() => setMode('defend')}
+              data-glow
+              data-glow-color="gold"
+            >
+              Facing a Raise
+            </button>
+            <button
+              type="button"
               className={`mode-nav__btn ${mode === 'npc' ? 'mode-nav__btn--active' : ''}`}
               onClick={() => setMode('npc')}
               data-glow
@@ -47,7 +57,9 @@ export default function App() {
           </div>
         </header>
 
-        {mode === 'drill' ? <DrillGame /> : <NpcGame />}
+        {mode === 'drill' && <DrillGame />}
+        {mode === 'defend' && <DefendGame />}
+        {mode === 'npc' && <NpcGame />}
       </div>
     </AuthProvider>
   );
