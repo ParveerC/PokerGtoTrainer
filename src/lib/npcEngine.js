@@ -30,7 +30,7 @@ export function roleForSeat(seatIndex, buttonSeat) {
 
 const HAND_RANK = new Map(HAND_TYPES.map((h) => [h.label, h.curatedRank]));
 
-function nearestStackKey(stackBb) {
+export function nearestStackKey(stackBb) {
   if (stackBb >= 70) return '100';
   if (stackBb >= 30) return '40';
   return '20';
@@ -41,12 +41,51 @@ function rangeForRole(role, stackKey) {
   return getRange(lookupRole, stackKey).set;
 }
 
+// Which RFI range a role borrows as its continuing range (BB -> BTN).
+export function continueRangeSource(role) {
+  return role === 'BB' ? 'BTN' : role;
+}
+
 // Curated-order cutoffs (lower index = stronger hand) that shape how deep
 // an NPC continues betting. See CURATED_ORDER in ranges.js for the order.
 const THREEBET_CUTOFF = 12;      // opens a 3-bet with roughly TT+/AQs+/AK
 const JAM_VS_3BET_CUTOFF = 6;    // continues a 3-bet by jamming only with premiums
 const CALL_3BET_CUTOFF = 14;     // otherwise flats a 3-bet a little deeper
 const CALL_JAM_CUTOFF = 6;       // facing a jam, only premiums continue
+
+// Facing a single open raise: 'raise' (3-bet), 'call' or 'fold'. Shared by
+// the NPC engine and the Facing a Raise drill so both grade the same way.
+export function facingOpenAction(role, handLabel, stackKey) {
+  const range = rangeForRole(role, stackKey);
+  if (!range.has(handLabel)) return 'fold';
+  const rank = HAND_RANK.get(handLabel) ?? 999;
+  return rank < THREEBET_CUTOFF ? 'raise' : 'call';
+}
+
+// Full defend chart for a role facing an open: { threeBet, call } sets of
+// hand labels (everything else folds), plus combo-weighted percentages.
+const defendCache = new Map();
+export function getDefendRange(role, stackKey) {
+  const key = `${role}-${stackKey}`;
+  if (defendCache.has(key)) return defendCache.get(key);
+  const threeBet = new Set();
+  const call = new Set();
+  let threeBetCombos = 0;
+  let callCombos = 0;
+  for (const h of HAND_TYPES) {
+    const a = facingOpenAction(role, h.label, stackKey);
+    if (a === 'raise') { threeBet.add(h.label); threeBetCombos += h.combos; }
+    else if (a === 'call') { call.add(h.label); callCombos += h.combos; }
+  }
+  const result = {
+    threeBet,
+    call,
+    threeBetPct: (threeBetCombos / 1326) * 100,
+    callPct: (callCombos / 1326) * 100,
+  };
+  defendCache.set(key, result);
+  return result;
+}
 
 export function npcDecide({ role, handLabel, stackBb, raiseCount }) {
   const stackKey = nearestStackKey(stackBb);
@@ -59,7 +98,7 @@ export function npcDecide({ role, handLabel, stackBb, raiseCount }) {
   if (!range.has(handLabel)) return { action: 'fold' };
 
   if (raiseCount === 1) {
-    return rank < THREEBET_CUTOFF ? { action: 'raise' } : { action: 'call' };
+    return { action: facingOpenAction(role, handLabel, stackKey) };
   }
   if (raiseCount === 2) {
     if (rank < JAM_VS_3BET_CUTOFF) return { action: 'raise' };
