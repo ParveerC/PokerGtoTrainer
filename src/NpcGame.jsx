@@ -3,6 +3,7 @@ import { handTypeLabel } from './lib/ranges.js';
 import { shuffledDeck, SUIT_SYMBOL } from './lib/deck.js';
 import { npcDecide, raiseTargetBb, roleForSeat, ROLE_ORDER } from './lib/npcEngine.js';
 import { bestHand, compareScore, CATEGORY_LABEL } from './lib/handEval.js';
+import { buildPots, awardPots } from './lib/pots.js';
 import { Card, TABLE_SEATS } from './components/Table.jsx';
 
 const NPC_NAMES = ['Nova', 'Ravi', 'Ida', 'Wolf', 'Coop'];
@@ -22,7 +23,7 @@ const NPC_HELP = [
   {
     key: 'SHOWDOWN',
     name: 'Showdown',
-    detail: 'If 2+ players are still in once betting closes, the board runs straight out to a 5-card showdown — there’s no postflop betting. Side pots aren’t modeled.',
+    detail: 'If 2+ players are still in once betting closes, the board runs straight out to a 5-card showdown — there’s no postflop betting. If someone is all-in for less, side pots are split out and each goes to the best hand that’s in it.',
   },
   {
     key: 'NPCS',
@@ -233,7 +234,7 @@ export default function NpcGame() {
       const stacks = [...prev.stacks];
       stacks[winner] += pot;
       const log = [...prev.log, `${seatDisplayName(winner, prev.roles)} wins ${pot.toFixed(1)}bb — everyone else folded`];
-      return { ...prev, stacks, stage: 'over', winners: [winner], potFinal: pot, log };
+      return { ...prev, stacks, stage: 'over', winners: [winner], wonAmount: { [winner]: pot }, potFinal: pot, log };
     });
   }, []);
 
@@ -244,23 +245,31 @@ export default function NpcGame() {
       const board = deck.splice(0, 5);
       const activeSeats = SEATS.filter((s) => !prev.folded[s]);
       const scored = activeSeats.map((s) => ({ seat: s, score: bestHand([...prev.holeCards[s], ...board]) }));
-      let best = scored[0].score;
-      for (const sc of scored) if (compareScore(sc.score, best) > 0) best = sc.score;
-      const winners = scored.filter((sc) => compareScore(sc.score, best) === 0).map((sc) => sc.seat);
+      const scores = Object.fromEntries(scored.map((sc) => [sc.seat, sc.score]));
+      const pots = buildPots(prev.contributed, prev.folded);
+      const { payouts, results } = awardPots(pots, scores, compareScore);
       const pot = prev.contributed.reduce((a, b) => a + b, 0);
-      const share = pot / winners.length;
       const stacks = [...prev.stacks];
-      for (const w of winners) stacks[w] += share;
+      for (const [seat, amt] of Object.entries(payouts)) stacks[seat] += amt;
+      // "Winners" are seats that took a contested pot; an uncalled bet
+      // handed back to its owner doesn't count as winning anything.
+      const contested = results.filter((r) => !r.uncalled);
+      const winners = [...new Set(contested.flatMap((r) => r.winners))];
+      const wonAmount = {};
+      for (const r of contested) {
+        for (const w of r.winners) wonAmount[w] = (wonAmount[w] || 0) + r.amount / r.winners.length;
+      }
       const boardStr = board.map((c) => `${c.rank}${SUIT_SYMBOL[c.suit]}`).join(' ');
       const handCategories = Object.fromEntries(scored.map((sc) => [sc.seat, sc.score.category]));
       const showLines = scored.map((sc) => `${seatDisplayName(sc.seat, prev.roles)} shows ${labelForHole(prev.holeCards[sc.seat])} — ${CATEGORY_LABEL[sc.score.category]}`);
-      const winLabel = winners.map((w) => seatDisplayName(w, prev.roles)).join(' & ');
-      const log = [
-        ...prev.log,
-        `Board: ${boardStr}`,
-        ...showLines,
-        `${winLabel} win${winners.length > 1 ? '' : 's'} ${pot.toFixed(1)}bb with ${CATEGORY_LABEL[best.category]}`,
-      ];
+      const potLines = results.map((r, i) => {
+        const who = r.winners.map((w) => seatDisplayName(w, prev.roles)).join(' & ');
+        if (r.uncalled) return `${who} gets ${r.amount.toFixed(1)}bb back (uncalled)`;
+        const potName = contested.length === 1 ? 'the pot' : i === 0 ? 'the main pot' : `side pot ${i}`;
+        const cat = CATEGORY_LABEL[scores[r.winners[0]].category];
+        return `${who} win${r.winners.length > 1 ? '' : 's'} ${potName} (${r.amount.toFixed(1)}bb) with ${cat}`;
+      });
+      const log = [...prev.log, `Board: ${boardStr}`, ...showLines, ...potLines];
       // Hero folded but the board still ran out (others played to showdown) —
       // work out what hero would have made, purely for their own information.
       if (prev.folded[0]) {
@@ -268,7 +277,7 @@ export default function NpcGame() {
         handCategories[0] = heroScore.category;
         log.push(`You folded ${labelForHole(prev.holeCards[0])} — would have made ${CATEGORY_LABEL[heroScore.category]}`);
       }
-      return { ...prev, board, stacks, stage: 'over', winners, potFinal: pot, log, handCategories };
+      return { ...prev, board, stacks, stage: 'over', winners, wonAmount, potFinal: pot, log, handCategories };
     });
   }, []);
 
@@ -348,7 +357,7 @@ export default function NpcGame() {
     : game.folded[0]
       ? (heroWouldHave ? `You folded — you would've made ${heroWouldHave}.` : 'You folded this hand.')
       : heroWon
-        ? `You win ${game.potFinal.toFixed(1)}bb!`
+        ? `You win ${(game.wonAmount?.[0] ?? game.potFinal).toFixed(1)}bb!`
         : `${game.winners.map((w) => seatName(w)).join(' & ')} took it — you lose this one.`;
 
   const pot = game.stage === 'over' ? game.potFinal : game.contributed.reduce((a, b) => a + b, 0);
@@ -500,7 +509,7 @@ export default function NpcGame() {
         NPCs open with their position's range from the drill and continue (call/3-bet/fold) using that
         same range, split by hand strength — a simplification, not solver output. One preflop betting
         round only (open &rarr; 3-bet &rarr; jam); if action goes past that, the board runs straight to
-        showdown with no further betting, and side pots aren't modeled. Stacks top back up to 100bb if
+        showdown with no further betting (side pots are split out when someone is all-in for less). Stacks top back up to 100bb if
         they'd start a hand below 1bb.
       </footer>
 
