@@ -22,12 +22,15 @@ export const TABLE_SEATS = [
   { key: 'BB', label: 'BB', full: 'Big Blind', className: 'seat--bb' },
 ];
 
-// Simple seat ring used by the preflop drill: just highlights hero's seat.
-export function TableSeats({ heroKey }) {
+// Simple seat ring used by the drills: highlights hero's seat. Optional
+// props let the Facing a Raise drill grey out folded seats and show bets.
+export function TableSeats({ heroKey, foldedKeys = [], bets = {} }) {
+  const showBets = Object.keys(bets).length > 0;
   return (
     <div className="table-seats" aria-label="6-max table layout">
       {TABLE_SEATS.map((seat) => {
         const isHero = seat.key === heroKey;
+        const isFolded = foldedKeys.includes(seat.key);
         return (
           <div
             key={seat.key}
@@ -35,7 +38,8 @@ export function TableSeats({ heroKey }) {
               'seat',
               seat.className,
               isHero ? 'seat--hero' : 'seat--villain',
-              seat.key === 'BB' ? 'seat--observe' : '',
+              !showBets && seat.key === 'BB' ? 'seat--observe' : '',
+              isFolded ? 'seat--folded' : '',
             ].join(' ')}
             title={seat.full}
           >
@@ -46,6 +50,7 @@ export function TableSeats({ heroKey }) {
               </span>
               <span className="seat__label">{seat.label}</span>
               {isHero && <span className="seat__you">You</span>}
+              {bets[seat.key] && <span className="seat__bet">{bets[seat.key]}</span>}
             </div>
           </div>
         );

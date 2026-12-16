@@ -761,6 +761,8 @@ body { margin: 0; }
 
 .matrix__cell--out { background: var(--surface-2); }
 .matrix__cell--in { background: var(--gold-dim); color: #14201a; }
+.matrix__cell--3bet { background: var(--gold); color: #14201a; }
+.matrix__cell--call { background: #3a6ea5; color: #f4f1e6; }
 .matrix__cell--hero { outline: 2px solid var(--text); outline-offset: -1px; }
 
 .side-panel__hint {
@@ -1110,3 +1112,14 @@ body { margin: 0; }
 .leak-report__cell { background: var(--surface-2); font-size: 8px; }
 
 .leak-report__cta { margin-top: 16px; width: 100%; }
+
+.legend {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+  margin: 0 4px 0 8px;
+}
+.legend--3bet { background: var(--gold); }
+.legend--call { background: #3a6ea5; }
