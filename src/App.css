@@ -1048,6 +1048,71 @@ body { margin: 0; }
   line-height: 1.45;
 }
 
+/* Leak drill + leak report */
+.chip--leak { border-color: var(--bad); }
+
+.leak-tag {
+  margin: -4px 0 8px;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--muted);
+  text-align: center;
+}
+.leak-tag--leak { color: var(--bad); }
+.leak-tag--borderline { color: var(--gold); }
+
+.save-error { color: var(--bad); }
+
+.leak-report { width: min(640px, 100%); }
+.leak-report__filters { margin-bottom: 6px; }
+
+.leak-report__h {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 13px;
+  margin: 18px 0 8px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.leak-report__positions,
+.leak-report__worst { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+
+.leak-report__positions li {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px 80px;
+  align-items: center;
+  gap: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+.leak-report__pos { color: var(--text); }
+.leak-report__bar { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.leak-report__bar-fill { display: block; height: 100%; border-radius: 5px; }
+.leak-report__num { text-align: right; }
+.leak-report__count { color: var(--muted); }
+
+.leak-report__worst li {
+  display: grid;
+  grid-template-columns: 50px 1fr 1fr 90px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--bad);
+}
+.leak-report__hand { color: var(--text); font-weight: 600; }
+.leak-report__miss { color: var(--bad); text-align: right; }
+.leak-report__empty { font-size: 12px; color: var(--muted); margin: 0; }
+
+.leak-report__heat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.leak-report__heat-head .leak-report__h { margin-bottom: 0; }
+.leak-report__matrix { margin-top: 10px; }
+.leak-report__cell { background: var(--surface-2); font-size: 8px; }
+
+.leak-report__cta { margin-top: 16px; width: 100%; }
+
 .legend {
   display: inline-block;
   width: 10px;

@@ -124,13 +124,17 @@ const TOTAL_COMBOS = HAND_TYPES.reduce((s, h) => s + h.combos, 0); // 1326
 // the range for a given target percent of combos at a given stack depth.
 // shortness (0 = 100bb, up to ~0.45 at 20bb) reorders the curated list so
 // shallower stacks reach for high-card strength instead of speculation.
-function topPercentRange(targetPct, shortness) {
+function sortedForShortness(shortness) {
   const REORDER_WEIGHT = 12;
-  const sorted = [...HAND_TYPES].sort((a, b) => {
+  return [...HAND_TYPES].sort((a, b) => {
     const scoreA = a.curatedRank + a.specPenalty * shortness * REORDER_WEIGHT;
     const scoreB = b.curatedRank + b.specPenalty * shortness * REORDER_WEIGHT;
     return scoreA - scoreB;
   });
+}
+
+function topPercentRange(targetPct, shortness) {
+  const sorted = sortedForShortness(shortness);
   const targetCombos = (targetPct / 100) * TOTAL_COMBOS;
   let running = 0;
   const set = new Set();
@@ -139,7 +143,7 @@ function topPercentRange(targetPct, shortness) {
     set.add(h.label);
     running += h.combos;
   }
-  return set;
+  return { set, order: sorted.map((h) => h.label), cutoff: set.size };
 }
 
 const rangeCache = new Map();
@@ -152,10 +156,22 @@ export function getRange(positionKey, stackKey) {
   const stack = STACK_DEPTHS.find((s) => s.key === stackKey);
   const pct = Math.min(100, pos.basePct * stack.multiplier);
   const shortness = 1 - stack.multiplier;
-  const set = topPercentRange(pct, shortness);
+  const { set, order, cutoff } = topPercentRange(pct, shortness);
 
-  rangeCache.set(cacheKey, { set, pct });
-  return { set, pct };
+  // order: all 169 hand types strongest-first for this stack depth;
+  // cutoff: index of the first hand that is NOT opened. Hands near the
+  // cutoff are the borderline (hardest) decisions.
+  const range = { set, pct, order, cutoff };
+  rangeCache.set(cacheKey, range);
+  return range;
+}
+
+// How many hand types away from the open/fold boundary a hand sits
+// (0 = the last hand in or the first hand out).
+export function distanceFromCutoff(positionKey, stackKey, label) {
+  const { order, cutoff } = getRange(positionKey, stackKey);
+  const idx = order.indexOf(label);
+  return idx < cutoff ? cutoff - 1 - idx : idx - cutoff;
 }
 
 export function handTypeLabel(rankHi, rankLo, suited) {
